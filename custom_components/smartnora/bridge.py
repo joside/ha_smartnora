@@ -13,10 +13,12 @@ Node-RED plugin:
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import hashlib
 import json
 import logging
 import random
+import time
 from typing import Any
 
 import aiohttp
@@ -28,7 +30,16 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.service import async_get_all_descriptions
 
 from .api import NoraClient, NoraError, apply_stream_event
-from .const import HEARTBEAT_INTERVAL_SEC, STATE_DEBOUNCE_SEC, SYNC_DEBOUNCE_SEC
+from .const import (
+    HEARTBEAT_INTERVAL_SEC,
+    STATE_DEBOUNCE_SEC,
+    STATE_RATE_LIMIT_COUNT,
+    STATE_RATE_LIMIT_WINDOW_SEC,
+    STREAM_HEALTHY_SEC,
+    STREAM_RECONNECT_MAX_SEC,
+    STREAM_RECONNECT_MIN_SEC,
+    SYNC_DEBOUNCE_SEC,
+)
 from .devices import ADAPTERS, Adapter, Command
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,6 +47,34 @@ _LOGGER = logging.getLogger(__name__)
 
 def _hash(value: Any) -> str:
     return hashlib.sha1(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+class SlidingWindowLimiter:
+    """At most `limit` events per `window` seconds (rateLimitSlidingWindow)."""
+
+    def __init__(self, limit: int, window: float, clock=time.monotonic) -> None:
+        self._limit = limit
+        self._window = window
+        self._clock = clock
+        self._ticks: deque[float] = deque()
+
+    def _prune(self, now: float) -> None:
+        while self._ticks and self._ticks[0] <= now - self._window:
+            self._ticks.popleft()
+
+    def wait_time(self) -> float:
+        """Seconds until the next event may be sent (0 = now)."""
+        now = self._clock()
+        self._prune(now)
+        if len(self._ticks) < self._limit:
+            return 0.0
+        # same 0.5 s safety margin as getNextFree() in the plugin
+        return self._ticks[0] + self._window - now + 0.5
+
+    def record(self) -> None:
+        now = self._clock()
+        self._prune(now)
+        self._ticks.append(now)
 
 
 class NoraBridge:
@@ -53,6 +92,8 @@ class NoraBridge:
         self._sync_handle: asyncio.TimerHandle | None = None
         self._reported: dict[str, str] = {}
         self._report_handles: dict[str, asyncio.TimerHandle] = {}
+        self._limiters: dict[str, SlidingWindowLimiter] = {}
+        self._throttled: set[str] = set()
         self._last_cmd_ts: dict[str, Any] = {}
         self._states_tree: dict[str, Any] = {}
         self._nora_tree: dict[str, Any] = {}
@@ -68,9 +109,9 @@ class NoraBridge:
             await self.client.async_update_offset()
         except NoraError as err:
             _LOGGER.warning("could not get server time offset: %s", err)
+        # the sync payload already contains every device's state, so no
+        # update-state calls are needed here
         await self._async_sync(force=True)
-        for adapter in self.adapters.values():
-            await self._async_report(adapter)
 
         self._unsub = async_track_state_change_event(
             self.hass, list(self._by_entity), self._handle_ha_state_change
@@ -154,7 +195,8 @@ class NoraBridge:
                 return
             await self.client.async_sync(devices)
             self._last_sync_hash = sync_hash
-            self._reported.clear()  # definitions changed: report all states again
+            # the sync carried the current states: remember them as reported
+            self._reported = {d["id"]: _hash(d["state"]) for d in devices if "state" in d}
             _LOGGER.info(
                 "synced %d device(s) to Smart NORA group %s", len(devices), self.client.group
             )
@@ -177,28 +219,55 @@ class NoraBridge:
         state_hash = _hash(state)
         if self._reported.get(adapter.device_id) == state_hash:
             return
+        self._limiter(adapter.device_id).record()
         await self.client.async_update_state(adapter.device_id, state)
         self._reported[adapter.device_id] = state_hash
+
+    def _limiter(self, device_id: str) -> SlidingWindowLimiter:
+        if (limiter := self._limiters.get(device_id)) is None:
+            limiter = self._limiters[device_id] = SlidingWindowLimiter(
+                STATE_RATE_LIMIT_COUNT, STATE_RATE_LIMIT_WINDOW_SEC
+            )
+        return limiter
 
     @callback
     def _handle_ha_state_change(self, event: Event[EventStateChangedData]) -> None:
         adapter = self._by_entity.get(event.data["entity_id"])
         if adapter is None:
             return
+        if adapter.device_id in self._throttled:
+            # a rate-limited report is already pending; it reads the newest HA
+            # state when it fires, so this change is merged into it
+            return
+        self._schedule_report(adapter, STATE_DEBOUNCE_SEC)
+
+    @callback
+    def _schedule_report(self, adapter: Adapter, delay: float) -> None:
         if handle := self._report_handles.get(adapter.device_id):
             handle.cancel()
         self._report_handles[adapter.device_id] = self.hass.loop.call_later(
-            STATE_DEBOUNCE_SEC,
-            lambda: self.hass.async_create_task(self._safe(self._async_report(adapter))),
+            delay,
+            lambda: self.hass.async_create_task(self._safe(self._async_report_limited(adapter))),
         )
+
+    async def _async_report_limited(self, adapter: Adapter) -> None:
+        device_id = adapter.device_id
+        self._report_handles.pop(device_id, None)
+        self._throttled.discard(device_id)
+        if (wait := self._limiter(device_id).wait_time()) > 0:
+            _LOGGER.debug("rate limit for %s, next report in %.1fs", adapter.entity_id, wait)
+            self._throttled.add(device_id)
+            self._schedule_report(adapter, wait)
+            return
+        await self._async_report(adapter)
 
     # ------------------------------------------------------------ streams --
     async def _stream_loop(self, path: str, handler) -> None:
+        backoff = STREAM_RECONNECT_MIN_SEC
         while True:
+            started = time.monotonic()
             try:
                 await self.client.async_stream(path, handler)
-                self.connected = True
-                continue  # token renewal; reconnect immediately
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - keep the loop alive
@@ -206,6 +275,15 @@ class NoraBridge:
                 delay = random.uniform(30, 90)
                 _LOGGER.warning("stream %s failed (%s), retry in %.0fs", path, err, delay)
                 await asyncio.sleep(delay)
+                continue
+            # ended without an error (token renewal, 401, server closed it):
+            # reconnect after a short delay that grows if it keeps ending quickly
+            if time.monotonic() - started >= STREAM_HEALTHY_SEC:
+                backoff = STREAM_RECONNECT_MIN_SEC
+            delay = backoff * random.uniform(1.0, 1.5)
+            backoff = min(backoff * 2, STREAM_RECONNECT_MAX_SEC)
+            _LOGGER.debug("stream %s ended, reconnecting in %.1fs", path, delay)
+            await asyncio.sleep(delay)
 
     async def _on_states_event(self, event: str, path: str, data: Any) -> None:
         self.connected = True

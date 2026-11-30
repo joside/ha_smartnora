@@ -154,14 +154,25 @@ class NoraAuth:
     def _store(self, id_token: str, refresh_token: str, expires_in: str | int) -> None:
         self._id_token = id_token
         self._refresh_token = refresh_token
-        self._expires_at = time.monotonic() + int(expires_in)
+        # wall clock, not time.monotonic(): monotonic time can stand still while
+        # the host is suspended, so a token could look valid long after it expired
+        expires_at = time.time() + int(expires_in)
+        try:
+            expires_at = min(expires_at, float(_jwt_claims(id_token)["exp"]))
+        except (KeyError, IndexError, TypeError, ValueError):
+            pass
+        self._expires_at = expires_at
+
+    def expire(self) -> None:
+        """Force a token refresh on the next async_get_token() (e.g. after a 401)."""
+        self._expires_at = 0.0
 
     async def async_get_token(self, force_refresh: bool = False) -> str:
         """Return a valid ID token."""
         async with self._lock:
             if self._id_token is None:
                 await self.async_login()
-            elif force_refresh or time.monotonic() > self._expires_at - TOKEN_REFRESH_MARGIN:
+            elif force_refresh or time.time() > self._expires_at - TOKEN_REFRESH_MARGIN:
                 await self._async_refresh()
             assert self._id_token is not None
             return self._id_token
@@ -169,7 +180,7 @@ class NoraAuth:
     @property
     def seconds_until_refresh(self) -> float:
         """Seconds until the current token should be refreshed."""
-        return max(0.0, self._expires_at - TOKEN_REFRESH_MARGIN - time.monotonic())
+        return max(0.0, self._expires_at - TOKEN_REFRESH_MARGIN - time.time())
 
 
 class NoraClient:
@@ -189,23 +200,30 @@ class NoraClient:
         }
 
     async def _async_post(self, path: str, body: Any, query: str = "") -> None:
-        token = await self.auth.async_get_token()
         url = f"{API_ENDPOINT}/client/{path}?group={quote(self.group, safe='')}&{query}"
         payload = gzip.compress(json.dumps(body, separators=(",", ":")).encode())
-        headers = self._headers(token) | {
-            "content-type": "application/json",
-            "content-encoding": "gzip",
-        }
-        for attempt in range(4):
+        auth_retried = False
+        attempt = 0
+        while True:
+            headers = self._headers(await self.auth.async_get_token()) | {
+                "content-type": "application/json",
+                "content-encoding": "gzip",
+            }
             async with self._session.post(url, data=payload, headers=headers) as resp:
                 if 200 <= resp.status < 300:
                     return
                 text = await resp.text()
+                if resp.status == 401 and not auth_retried:
+                    # token rejected although we considered it valid: refresh once
+                    auth_retried = True
+                    self.auth.expire()
+                    continue
                 # same retry policy as shouldRetryRequest() in the plugin
                 retry = resp.status == 429 or resp.status // 100 not in (2, 4)
                 if not retry or attempt == 3:
                     raise NoraHttpError(resp.status, text)
             await asyncio.sleep(2**attempt)
+            attempt += 1
 
     async def async_sync(self, devices: list[dict[str, Any]]) -> None:
         """Register the full device list of this group (Google SYNC)."""
@@ -239,21 +257,26 @@ class NoraClient:
     def _db_url(self, path: str) -> str:
         return f"{FIREBASE_DB_URL}/{path}.json"
 
+    async def _async_db_request(self, method: str, path: str, **kwargs: Any) -> None:
+        for auth_retry in (False, True):
+            token = await self.auth.async_get_token()
+            async with self._session.request(
+                method, self._db_url(path), params={"auth": token}, **kwargs
+            ) as resp:
+                if resp.status == 200:
+                    return
+                if resp.status == 401 and not auth_retry:
+                    self.auth.expire()
+                    continue
+                raise NoraHttpError(resp.status, await resp.text())
+
     async def async_db_put(self, path: str, value: Any) -> None:
         """Set a value in the realtime database."""
-        token = await self.auth.async_get_token()
-        async with self._session.put(
-            self._db_url(path), params={"auth": token}, json=value
-        ) as resp:
-            if resp.status != 200:
-                raise NoraHttpError(resp.status, await resp.text())
+        await self._async_db_request("PUT", path, json=value)
 
     async def async_db_delete(self, path: str) -> None:
         """Remove a value from the realtime database."""
-        token = await self.auth.async_get_token()
-        async with self._session.delete(self._db_url(path), params={"auth": token}) as resp:
-            if resp.status != 200:
-                raise NoraHttpError(resp.status, await resp.text())
+        await self._async_db_request("DELETE", path)
 
     async def async_stream(
         self,
@@ -263,8 +286,9 @@ class NoraClient:
         """Stream a database path via Server-Sent Events.
 
         Calls on_event(event, path, data) for "put" and "patch" events.
-        Returns when the token has to be renewed (auth_revoked or shortly
-        before expiry); raises on connection errors. The caller loops.
+        Returns when the token has to be renewed (401, auth_revoked or shortly
+        before expiry) or the server ends the stream; raises on connection
+        errors. The caller loops (with a delay).
         """
         token = await self.auth.async_get_token()
         timeout = aiohttp.ClientTimeout(total=None, sock_read=90)
@@ -274,9 +298,15 @@ class NoraClient:
             headers={"accept": "text/event-stream"},
             timeout=timeout,
         ) as resp:
+            if resp.status == 401:
+                # token rejected (e.g. clock drift after suspend): refresh and let
+                # the caller reconnect
+                self.auth.expire()
+                _LOGGER.debug("stream %s: 401, forcing token refresh", path)
+                return
             if resp.status != 200:
                 raise NoraHttpError(resp.status, await resp.text())
-            deadline = time.monotonic() + self.auth.seconds_until_refresh
+            deadline = time.time() + self.auth.seconds_until_refresh
             event: str | None = None
             async for raw in resp.content:
                 line = raw.decode().rstrip("\r\n")
@@ -290,11 +320,12 @@ class NoraClient:
                         if asyncio.iscoroutine(result):
                             await result
                     elif event == "auth_revoked":
+                        self.auth.expire()
                         return
                     elif event == "cancel":
                         raise NoraError(f"stream {path} cancelled: {data_str}")
                     event = None
-                if time.monotonic() > deadline:
+                if time.time() > deadline:
                     return  # reconnect with a fresh token
 
 

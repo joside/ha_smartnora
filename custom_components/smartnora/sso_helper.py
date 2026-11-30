@@ -41,11 +41,11 @@ into the Home Assistant setup dialog.</p>
 </div>
 <script>
  const SSO_URL = "__SSO_URL__";
+ const ALLOWED_ORIGINS = ["https://smart-nora.eu", "https://nora-firebase.firebaseapp.com"];
  document.getElementById("login").onclick = () =>
    window.open(SSO_URL, "_blank", "popup=yes,scrollbars=yes,resizable=yes,width=410,height=600");
  window.addEventListener("message", ev => {
-   if (!ev.origin.startsWith("https://smart-nora.eu") &&
-       !ev.origin.startsWith("https://nora-firebase.firebaseapp.com")) return;
+   if (!ALLOWED_ORIGINS.includes(ev.origin)) return;
    if (!ev.data || ev.data.type !== "nora-sso-token") return;
    document.getElementById("email").textContent = ev.data.email || "";
    document.getElementById("token").value = ev.data.token;

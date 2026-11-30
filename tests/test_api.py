@@ -42,3 +42,21 @@ def test_patch_root():
 def test_jwt_claims():
     payload = base64.urlsafe_b64encode(json.dumps({"user_id": "u1", "email": "a@b.c"}).encode()).decode().rstrip("=")
     assert _jwt_claims(f"h.{payload}.s") == {"user_id": "u1", "email": "a@b.c"}
+
+
+def _token(claims: dict) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"h.{payload}.s"
+
+
+def test_token_expiry_uses_wall_clock_and_exp_claim():
+    import time
+
+    from custom_components.smartnora.api import TOKEN_REFRESH_MARGIN, NoraAuth
+
+    auth = NoraAuth(None)
+    exp = time.time() + 600
+    auth._store(_token({"exp": exp}), "r", 3600)  # exp claim earlier than expiresIn
+    assert abs(auth.seconds_until_refresh - (600 - TOKEN_REFRESH_MARGIN)) < 2
+    auth.expire()
+    assert auth.seconds_until_refresh == 0

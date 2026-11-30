@@ -9,16 +9,29 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import NoraAuth, NoraAuthError, NoraClient, NoraError
+from .api import NoraAuth, NoraAuthError, NoraClient, NoraError, NoraHttpError
 from .bridge import NoraBridge
 from .const import CONF_ENTITIES, CONF_GROUP, CONF_SSO, DEFAULT_GROUP
 
 _LOGGER = logging.getLogger(__name__)
 
 type SmartNoraConfigEntry = ConfigEntry[NoraBridge]
+
+
+def _is_auth_error(err: Exception) -> bool:
+    return isinstance(err, NoraHttpError) and err.status in (401, 403)
+
+
+def _is_permanent_error(err: Exception) -> bool:
+    """A 4xx (other than timeout / rate limit) will not go away by retrying."""
+    return isinstance(err, NoraHttpError) and 400 <= err.status < 500 and err.status not in (408, 429)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SmartNoraConfigEntry) -> bool:
@@ -46,6 +59,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartNoraConfigEntry) ->
             await bridge.async_start()
         except (NoraError, aiohttp.ClientError) as err:
             await bridge.async_stop()
+            if _is_auth_error(err):
+                raise ConfigEntryAuthFailed(str(err)) from err
+            if _is_permanent_error(err):
+                # e.g. sync payload rejected: retrying (with a new login each
+                # time) would not help, so do not end up in the NotReady loop
+                raise ConfigEntryError(f"Smart NORA rejected the request: {err}") from err
             raise ConfigEntryNotReady(str(err)) from err
     else:
         # wait until all integrations (e.g. WLED) are loaded, otherwise devices
@@ -58,8 +77,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartNoraConfigEntry) ->
             try:
                 await bridge.async_start()
             except (NoraError, aiohttp.ClientError) as err:
-                _LOGGER.warning("Smart NORA start failed (%s), reloading", err)
-                hass.config_entries.async_schedule_reload(entry.entry_id)
+                await bridge.async_stop()
+                if _is_auth_error(err):
+                    _LOGGER.error("Smart NORA rejected the credentials (%s)", err)
+                    entry.async_start_reauth(hass)
+                elif _is_permanent_error(err):
+                    _LOGGER.error(
+                        "Smart NORA rejected the request (%s); not retrying, "
+                        "fix the configuration and reload the integration",
+                        err,
+                    )
+                else:
+                    _LOGGER.warning("Smart NORA start failed (%s), reloading", err)
+                    hass.config_entries.async_schedule_reload(entry.entry_id)
 
         unsub = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _start_when_ready)
         entry.async_on_unload(lambda: None if fired else unsub())
