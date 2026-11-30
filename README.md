@@ -3,8 +3,11 @@
 Home-Assistant-Integration für [Smart NORA](https://smart-nora.eu/): gibt HA-Entitäten an
 Google Home / Google Assistant frei – ohne Node-RED und ohne öffentlich erreichbares Home Assistant.
 
-> Status: **Prototyp (0.2.1)**, inoffiziell. Nachbau des Protokolls von
-> [node-red-contrib-smartnora](https://github.com/andrei-tatar/node-red-contrib-smartnora) – siehe [PROTOCOL.md](PROTOCOL.md).
+> **Inoffizielle Integration**, entstanden mit Zustimmung von Andrei Tatar, dem Entwickler von Smart NORA.
+> Sie bildet das Protokoll von [node-red-contrib-smartnora](https://github.com/andrei-tatar/node-red-contrib-smartnora)
+> nach (siehe [PROTOCOL.md](PROTOCOL.md)). Dieses Protokoll ist **keine stabile öffentliche API** und kann sich
+> ändern; die Integration kann dann bis zu einem Update ausfallen. Fragen und Fehler bitte hier als
+> [Issue](https://github.com/joside/ha_smartnora/issues) melden, nicht beim Smart-NORA-Support.
 
 ## Unterstützte Entitäten
 
@@ -12,7 +15,7 @@ Google Home / Google Assistant frei – ohne Node-RED und ohne öffentlich errei
 |---|---|---|
 | `scene`, `script` | Szene | „Hey Google, Abend aktivieren“ |
 | `switch`, `input_boolean` | Schalter | „… Kaffeemaschine einschalten“ |
-| `light` | Leuchte (mit Helligkeit, falls dimmbar) | „… Wohnzimmer auf 40 %“ |
+| `light` | Leuchte (Helligkeit und RGB-Farbe, falls unterstützt) | „… Wohnzimmer auf 40 %“ |
 | `climate` | Thermostat (Modus, Solltemperatur) | „… Bad auf 22 Grad“ |
 
 Raum = HA-Bereich der Entität (bzw. ihres Geräts), Name = Anzeigename.
@@ -40,8 +43,11 @@ sequence:
 
 [![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=joside&repository=ha_smartnora&category=integration)
 
-1. HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/joside/ha_smartnora`, Typ *Integration*.
-2. „Smart NORA“ herunterladen und Home Assistant neu starten.
+1. In HACS nach **„Smart NORA“** suchen (oder den Button oben verwenden).
+2. Herunterladen und Home Assistant neu starten.
+
+Solange die Integration noch nicht in der HACS-Standardliste erscheint: HACS → ⋮ → *Benutzerdefinierte Repositories*
+→ `https://github.com/joside/ha_smartnora`, Typ *Integration*, hinzufügen.
 
 ### Manuell
 
@@ -76,7 +82,7 @@ logger:
 
 ## Noch nicht umgesetzt
 
-Lokale Ausführung (UDP), Farbe/Farbtemperatur bei Lichtern, Rollläden, Sensoren,
+Lokale Ausführung (UDP), Farbtemperatur bei Lichtern, Rollläden, Sensoren,
 Benachrichtigungen, Zwei-Faktor (PIN), Namen/Räume per Optionen überschreiben.
 
 ## Danke
