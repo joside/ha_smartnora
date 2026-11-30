@@ -1,29 +1,29 @@
 # ha_smartnora
 
-Home-Assistant-Integration für [Smart NORA](https://smart-nora.eu/): gibt HA-Entitäten an
-Google Home / Google Assistant frei – ohne Node-RED und ohne öffentlich erreichbares Home Assistant.
+Home Assistant integration for [Smart NORA](https://smart-nora.eu/): exposes Home Assistant entities to
+Google Home / Google Assistant – without Node-RED and without making Home Assistant reachable from the internet.
 
-> **Inoffizielle Integration**, entstanden mit Zustimmung von Andrei Tatar, dem Entwickler von Smart NORA.
-> Sie bildet das Protokoll von [node-red-contrib-smartnora](https://github.com/andrei-tatar/node-red-contrib-smartnora)
-> nach (siehe [PROTOCOL.md](PROTOCOL.md)). Dieses Protokoll ist **keine stabile öffentliche API** und kann sich
-> ändern; die Integration kann dann bis zu einem Update ausfallen. Fragen und Fehler bitte hier als
-> [Issue](https://github.com/joside/ha_smartnora/issues) melden, nicht beim Smart-NORA-Support.
+> **Unofficial integration**, created with the consent of Andrei Tatar, the developer of Smart NORA.
+> It re-implements the protocol of [node-red-contrib-smartnora](https://github.com/andrei-tatar/node-red-contrib-smartnora)
+> (see [PROTOCOL.md](PROTOCOL.md)). This protocol is **not a stable public API** and may change; the integration
+> may then stop working until it is updated. Please report questions and bugs here as an
+> [issue](https://github.com/joside/ha_smartnora/issues), not to Smart NORA support.
 
-## Unterstützte Entitäten
+## Supported entities
 
-| HA-Domain | Google-Gerät | Sprachbefehl (Beispiel) |
+| HA domain | Google device | Voice command (example) |
 |---|---|---|
-| `scene`, `script` | Szene | „Hey Google, Abend aktivieren“ |
-| `switch`, `input_boolean` | Schalter | „… Kaffeemaschine einschalten“ |
-| `light` | Leuchte (Helligkeit und RGB-Farbe, falls unterstützt) | „… Wohnzimmer auf 40 %“ |
-| `climate` | Thermostat (Modus, Solltemperatur) | „… Bad auf 22 Grad“ |
+| `scene`, `script` | Scene | "Hey Google, activate Evening" |
+| `switch`, `input_boolean` | Switch | "… turn on the coffee machine" |
+| `light` | Light (brightness and RGB color, if supported) | "… set the living room to 40 %" |
+| `climate` | Thermostat (mode, target temperature) | "… set the bathroom to 22 degrees" |
 
-Raum = HA-Bereich der Entität (bzw. ihres Geräts), Name = Anzeigename.
+Room = HA area of the entity (or of its device), name = display name.
 
-### Umkehrbare Szenen („… deaktivieren“)
+### Reversible scenes ("… deactivate")
 
-Hat ein **Skript** ein Feld `deactivate`, wird es als umkehrbare Google-Szene angelegt. Das Skript bekommt dann
-`deactivate: false` bei „aktivieren“ und `deactivate: true` bei „deaktivieren“:
+If a **script** has a `deactivate` field, it is created as a reversible Google scene. The script then receives
+`deactivate: false` on "activate" and `deactivate: true` on "deactivate":
 
 ```yaml
 fields:
@@ -33,46 +33,46 @@ fields:
       boolean:
 sequence:
   - if: "{{ deactivate | default(false) | bool }}"
-    then: [...]   # deaktivieren
-    else: [...]   # aktivieren
+    then: [...]   # deactivate
+    else: [...]   # activate
 ```
 
 ## Installation
 
-### HACS (empfohlen)
+### HACS (recommended)
 
-[![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=joside&repository=ha_smartnora&category=integration)
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=joside&repository=ha_smartnora&category=integration)
 
-1. In HACS nach **„Smart NORA“** suchen (oder den Button oben verwenden).
-2. Herunterladen und Home Assistant neu starten.
+1. Search for **"Smart NORA"** in HACS (or use the button above).
+2. Download it and restart Home Assistant.
 
-Solange die Integration noch nicht in der HACS-Standardliste erscheint: HACS → ⋮ → *Benutzerdefinierte Repositories*
-→ `https://github.com/joside/ha_smartnora`, Typ *Integration*, hinzufügen.
+As long as the integration does not yet appear in the HACS default list: HACS → ⋮ → *Custom repositories*
+→ add `https://github.com/joside/ha_smartnora` with type *Integration*.
 
-### Manuell
+### Manual
 
-`custom_components/smartnora` nach `config/custom_components/` kopieren und HA neu starten.
+Copy `custom_components/smartnora` to `config/custom_components/` and restart Home Assistant.
 
-### Einrichtung
+### Setup
 
-1. [![Integration hinzufügen](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=smartnora)
-   bzw. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Smart NORA*.
-2. Anmeldeart wählen:
-   - **Google-Login (SSO-Token):** Im Dialog die *Hilfsseite* öffnen (`/api/smartnora/sso` auf deinem HA),
-     dort *Anmelden* klicken, im Popup mit Google anmelden, Token kopieren und einfügen.
-     Popup-Blocker für deine HA-Adresse ggf. erlauben.
-   - **E-Mail und Passwort:** für Konten mit Passwort.
+1. [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=smartnora)
+   or *Settings → Devices & services → Add integration → Smart NORA*.
+2. Choose the sign-in method:
+   - **Google sign-in (SSO token):** In the dialog, open the *helper page* (`/api/smartnora/sso` on your HA),
+     click *Sign in*, sign in with Google in the popup, then copy the token and paste it.
+     Allow popups for your HA address if necessary.
+   - **Email and password:** for accounts with a password.
 
-   Zugangsdaten bzw. Token eingeben. **Gruppe** frei wählen (Standard `homeassistant`), aber **nicht** die Gruppe aus Node-RED.
-3. *Konfigurieren* → Entitäten auswählen. Nach dem Speichern synchronisiert die Integration mit Google.
+   Enter the credentials or token. Choose any **group** (default `homeassistant`), but **not** the group used in Node-RED.
+3. *Configure* → select entities. After saving, the integration syncs with Google.
 
-## Parallelbetrieb mit Node-RED
+## Running alongside Node-RED
 
-Unterschiedliche Gruppen laufen parallel. Gleich benannte Geräte (z. B. eine Szene in Node-RED und in HA)
-verwirren Google – Szenen also einzeln umziehen: in HA anlegen, freigeben, den Node-RED-Node entfernen.
-Google-Routinen, die auf alte Geräte zeigen, müssen neu verknüpft werden.
+Different groups run in parallel. Devices with the same name (e.g. a scene in Node-RED and in HA)
+confuse Google – so migrate scenes one by one: create them in HA, expose them, remove the Node-RED node.
+Google routines that point to old devices have to be linked again.
 
-## Fehlersuche
+## Troubleshooting
 
 ```yaml
 logger:
@@ -80,13 +80,13 @@ logger:
     custom_components.smartnora: debug
 ```
 
-## Noch nicht umgesetzt
+## Not implemented yet
 
-Lokale Ausführung (UDP), Farbtemperatur bei Lichtern, Rollläden, Sensoren,
-Benachrichtigungen, Zwei-Faktor (PIN), Namen/Räume per Optionen überschreiben.
+Local execution (UDP), color temperature for lights, covers, sensors,
+notifications, two-factor (PIN), overriding names/rooms via options.
 
-## Danke
+## Thanks
 
-Smart NORA und das Node-RED-Plugin stammen von [Andrei Tatar](https://github.com/andrei-tatar).
-Diese Integration ist ein unabhängiger Nachbau und nicht offiziell mit Smart NORA verbunden.
-Für Google-Home-Geräte ist ein Smart-NORA-Konto nötig (kostenlos bis 5 Geräte, darüber Abo).
+Smart NORA and the Node-RED plugin are made by [Andrei Tatar](https://github.com/andrei-tatar).
+This integration is an independent re-implementation and is not officially affiliated with Smart NORA.
+A Smart NORA account is required for Google Home devices (free for up to 5 devices, subscription above that).
