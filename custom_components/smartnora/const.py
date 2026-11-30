@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "smartnora"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 CONF_GROUP = "group"
 CONF_SSO = "sso"

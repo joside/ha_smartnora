@@ -3,7 +3,7 @@
 Home-Assistant-Integration für [Smart NORA](https://smart-nora.eu/): gibt HA-Entitäten an
 Google Home / Google Assistant frei – ohne Node-RED und ohne öffentlich erreichbares Home Assistant.
 
-> Status: **Prototyp (0.2.0)**, inoffiziell. Nachbau des Protokolls von
+> Status: **Prototyp (0.2.1)**, inoffiziell. Nachbau des Protokolls von
 > [node-red-contrib-smartnora](https://github.com/andrei-tatar/node-red-contrib-smartnora) – siehe [PROTOCOL.md](PROTOCOL.md).
 
 ## Unterstützte Entitäten
