@@ -12,7 +12,13 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFl
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .api import NoraAuth, NoraAuthError, NoraError, escape_firebase_path
 from .sso_helper import HELPER_URL, async_register_sso_helper
@@ -24,6 +30,8 @@ from .const import (
     DOMAIN,
     SUPPORTED_DOMAINS,
 )
+
+PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
 class SmartNoraConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -71,7 +79,7 @@ class SmartNoraConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = error
         schema = vol.Schema({
             vol.Required(CONF_EMAIL): str,
-            vol.Required(CONF_PASSWORD): str,
+            vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
             vol.Required(CONF_GROUP, default=DEFAULT_GROUP): str,
         })
         return self.async_show_form(step_id="password", data_schema=schema, errors=errors)
@@ -87,7 +95,7 @@ class SmartNoraConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self._async_create(auth, user_input)
             errors["base"] = error
         schema = vol.Schema({
-            vol.Required(CONF_SSO): str,
+            vol.Required(CONF_SSO): PASSWORD_SELECTOR,
             vol.Required(CONF_GROUP, default=DEFAULT_GROUP): str,
         })
         return self.async_show_form(
@@ -119,7 +127,7 @@ class SmartNoraConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = error
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(key): str}),
+            data_schema=vol.Schema({vol.Required(key): PASSWORD_SELECTOR}),
             description_placeholders={"email": entry.data.get(CONF_EMAIL, ""), "helper_url": HELPER_URL},
             errors=errors,
         )
